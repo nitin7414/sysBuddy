@@ -6,6 +6,7 @@ Double-click to launch. No Python install needed (when built with PyInstaller).
 
 import os
 import sys
+import queue
 import threading
 import tkinter as tk
 import customtkinter as ctk
@@ -42,6 +43,10 @@ class SysBuddyApp(ctk.CTk):
         
         # Load local settings config
         self.config = config.load_config()
+        
+        # Thread-safe callback queue for Tkinter (enables calling GUI updates safely from background threads)
+        self.callback_queue = queue.Queue()
+        self.bind("<<ThreadCallback>>", self._process_thread_callbacks)
         
         self._build_ui()
         self.switch_tab("chat")
@@ -239,6 +244,26 @@ class SysBuddyApp(ctk.CTk):
 
         dialog.wait_window()
         return result["ok"]
+
+    def after(self, ms, func=None, *args):
+        if threading.current_thread() is threading.main_thread():
+            return super().after(ms, func, *args)
+        else:
+            self.callback_queue.put((super().after, (ms, func) + args, {}))
+            try:
+                self.event_generate("<<ThreadCallback>>", when="tail")
+            except Exception:
+                pass
+            return None
+
+    def _process_thread_callbacks(self, event=None):
+        while not self.callback_queue.empty():
+            try:
+                fn, args, kwargs = self.callback_queue.get_nowait()
+                fn(*args, **kwargs)
+            except queue.Empty:
+                break
+
 
 
 if __name__ == "__main__":
